@@ -144,8 +144,25 @@ export const delegateTaskRpc = defineRpc({
     thinkingOptionId: z.string(),
     thinkingLabel: z.string(),
     extraInstructions: z.string(),
+    // Skill names the agent must load first. The server checks them again, so a removed skill is not sent.
+    skills: z.array(z.string()).default([]),
   }),
   output: z.object({ agentId: z.string(), workspaceId: z.string(), task: taskSchema }),
+});
+
+export const skillInfoSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  // project: in the project repo; user: in your home skill folders; claude-ai: from your claude.ai account.
+  scope: z.enum(["project", "user", "claude-ai"]),
+  path: z.string(),
+});
+export type SkillInfo = z.infer<typeof skillInfoSchema>;
+
+export const listSkillsRpc = defineRpc({
+  name: "skills.list",
+  input: z.object({ provider: z.string(), projectPath: z.string() }),
+  output: z.object({ skills: z.array(skillInfoSchema) }),
 });
 
 export const credentialProviderSchema = z.enum(["clickup", "linear"]);

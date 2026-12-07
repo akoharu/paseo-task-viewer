@@ -8,8 +8,10 @@ import {
   SOURCE_LABELS,
   STATUS_GROUP_LABELS,
   type StatusGroup,
+  type SkillInfo,
   type Task,
 } from "../shared/tasks";
+import { listSkills } from "./skills";
 import { mutateTasks, readTasks } from "./store";
 
 type DelegateInput = RpcInput<typeof delegateTaskRpc>;
@@ -59,7 +61,17 @@ function statusRules(task: Task): string {
   ].join("\n");
 }
 
-export function buildPrompt(task: Task, input: DelegateInput, branch: string | null): string {
+function skillsSection(skills: SkillInfo[]): string | null {
+  if (!skills.length) return null;
+  return [
+    "",
+    "## Skills to use",
+    "Load each of these skills before you start, and follow them. If your agent cannot load a skill by name, read its SKILL.md file.",
+    ...skills.map((skill) => `- ${skill.name}: ${skill.path}`),
+  ].join("\n");
+}
+
+export function buildPrompt(task: Task, input: DelegateInput, branch: string | null, skills: SkillInfo[] = []): string {
   const header = task.identifier ? `${task.identifier}: ${task.title}` : task.title;
   const setup =
     input.mode === "worktree"
@@ -84,6 +96,7 @@ export function buildPrompt(task: Task, input: DelegateInput, branch: string | n
     setup,
     "",
     statusRules(task),
+    skillsSection(skills),
     input.extraInstructions.trim() ? `\n## Extra instructions\n${input.extraInstructions.trim()}` : null,
   ]
     .filter((line): line is string => line !== null)
@@ -98,7 +111,10 @@ export async function delegateTask(input: DelegateInput, paseo: PaseoApi) {
   const branch = input.branch || null;
   const provider = input.model ? `${input.provider}/${input.model}` : input.provider;
   const title = (task.identifier ? `${task.identifier} ${task.title}` : task.title).slice(0, 80);
-  const prompt = buildPrompt(task, input, branch);
+  // Read the skills again now, so the prompt has only skills that still exist, with their current paths.
+  const available = new Map(listSkills(input.provider, input.projectPath).map((skill) => [skill.name, skill]));
+  const skills = input.skills.map((name) => available.get(name)).filter((skill): skill is SkillInfo => !!skill);
+  const prompt = buildPrompt(task, input, branch, skills);
 
   let workspace: PaseoWorkspaceHandle;
   if (input.mode === "worktree") {

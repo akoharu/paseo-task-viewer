@@ -8,6 +8,8 @@ import {
   type DelegationMode,
   delegateTaskRpc,
   deleteTaskRpc,
+  listSkillsRpc,
+  type SkillInfo,
   SOURCE_LABELS,
   STATUS_GROUP_LABELS,
   type StatusGroup,
@@ -263,6 +265,9 @@ function DelegateForm({ theme, task, onStarted }: { theme: Theme; task: Task; on
   const [initialized, setInitialized] = useState(false);
   const [editing, setEditing] = useState(false);
   const [allModels, setAllModels] = useState(false);
+  // Explicit skill picks. Null means "the skills from last time that still exist".
+  const [skillPicks, setSkillPicks] = useState<string[] | null>(null);
+  const listSkills = useRpc(listSkillsRpc);
 
   // Seed the form from saved defaults once they load.
   useEffect(() => {
@@ -299,6 +304,21 @@ function DelegateForm({ theme, task, onStarted }: { theme: Theme; task: Task; on
   const thinkingOption = selectedModel?.thinking.find((entry) => entry.id === thinking);
   const risky = isRiskyMode(permissionMode);
 
+  // Read fresh every time the form opens or the project or agent changes, so the list is never stale.
+  const skillsQuery = useQuery({
+    queryKey: ["skills", provider, project?.projectRootPath ?? ""],
+    queryFn: () => listSkills({ provider, projectPath: project?.projectRootPath ?? "" }),
+    enabled: Boolean(provider && project),
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
+  const availableSkills = skillsQuery.data?.skills ?? [];
+  const selectedSkills = (skillPicks ?? remembered?.defaultSkills ?? []).filter((name) =>
+    skillsQuery.data ? availableSkills.some((skill) => skill.name === name) : true,
+  );
+  const toggleSkill = (name: string) =>
+    setSkillPicks(selectedSkills.includes(name) ? selectedSkills.filter((n) => n !== name) : [...selectedSkills, name]);
+
   // Open the full options once when there is no remembered project to start with.
   const [checkedStart, setCheckedStart] = useState(false);
   useEffect(() => {
@@ -333,6 +353,7 @@ function DelegateForm({ theme, task, onStarted }: { theme: Theme; task: Task; on
         thinkingOptionId: thinking,
         thinkingLabel: thinkingOption?.label ?? "",
         extraInstructions: extra,
+        skills: selectedSkills,
       });
     },
     onSuccess: (result) => {
@@ -348,6 +369,7 @@ function DelegateForm({ theme, task, onStarted }: { theme: Theme; task: Task; on
             defaultModel: model,
             defaultPermissionModeId: permission || settings.values.defaultPermissionModeId,
             defaultThinkingOptionId: thinking || settings.values.defaultThinkingOptionId,
+            defaultSkills: selectedSkills,
           },
           settings.revision,
         );
@@ -391,6 +413,12 @@ function DelegateForm({ theme, task, onStarted }: { theme: Theme; task: Task; on
         <SummaryRow theme={theme} label="Project" value={projectName ?? "Not chosen yet"} missing={!projectName} />
         <SummaryRow theme={theme} label="Where" value={where} />
         <SummaryRow theme={theme} label="Agent" value={agentLine} />
+        <SummaryRow
+          theme={theme}
+          label="Skills"
+          value={selectedSkills.length ? selectedSkills.join(", ") : "None"}
+          missing={!selectedSkills.length}
+        />
         <SummaryRow
           theme={theme}
           label="Mode"
@@ -562,6 +590,18 @@ function DelegateForm({ theme, task, onStarted }: { theme: Theme; task: Task; on
             </View>
           ) : null}
 
+          <SkillPicker
+            theme={theme}
+            skills={availableSkills}
+            selected={selectedSkills}
+            loading={skillsQuery.isFetching}
+            error={skillsQuery.error ? errorMessage(skillsQuery.error) : null}
+            ready={Boolean(provider && project)}
+            onToggle={toggleSkill}
+            onClear={() => setSkillPicks([])}
+            onRefresh={() => void skillsQuery.refetch()}
+          />
+
           <View style={{ gap: 6 }}>
             <Label theme={theme}>Extra instructions (optional)</Label>
             <TextInput
@@ -681,4 +721,149 @@ function pickValid(options: Option[], ...candidates: (string | null | undefined)
     if (candidate && options.some((option) => option.id === candidate)) return candidate;
   }
   return "";
+}
+
+const SCOPE_TITLES: Record<SkillInfo["scope"], string> = {
+  project: "In this project",
+  user: "Your skills",
+  "claude-ai": "From claude.ai",
+};
+const SKILLS_SHOWN = 8;
+
+// A searchable checklist of the skills the chosen agent can load in the chosen project.
+function SkillPicker({
+  theme,
+  skills,
+  selected,
+  loading,
+  error,
+  ready,
+  onToggle,
+  onClear,
+  onRefresh,
+}: {
+  theme: Theme;
+  skills: SkillInfo[];
+  selected: string[];
+  loading: boolean;
+  error: string | null;
+  ready: boolean;
+  onToggle(name: string): void;
+  onClear(): void;
+  onRefresh(): void;
+}) {
+  const [query, setQuery] = useState("");
+  const [showAll, setShowAll] = useState(false);
+  const muted = { color: theme.colors.foregroundMuted, fontSize: 12 };
+  // People type skills the way they call them: "/name" in Claude Code and pi, "$name" in Codex.
+  const needle = query.trim().replace(/^[/$]+/, "").replace(/^skill:/, "").toLowerCase();
+  const matches = skills.filter(
+    (skill) => !needle || skill.name.toLowerCase().includes(needle) || skill.description.toLowerCase().includes(needle),
+  );
+  // Picked skills first, so they stay visible when the list is cut.
+  const ordered = [...matches.filter((s) => selected.includes(s.name)), ...matches.filter((s) => !selected.includes(s.name))];
+  const visible = needle || showAll ? ordered : ordered.slice(0, Math.max(SKILLS_SHOWN, selected.length));
+  const scopes = (["project", "user", "claude-ai"] as const).filter((scope) => visible.some((s) => s.scope === scope));
+
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <Label theme={theme}>Skills (optional)</Label>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          {selected.length ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Clear picked skills" hitSlop={8} onPress={onClear}>
+              <Text style={muted}>Clear</Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Read the skill folders again"
+            hitSlop={8}
+            onPress={onRefresh}
+            style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+          >
+            <Icon name="RefreshCw" size={12} color={theme.colors.foregroundMuted} />
+            <Text style={muted}>{loading ? "Reading…" : "Refresh"}</Text>
+          </Pressable>
+        </View>
+      </View>
+      {!ready ? <Text style={muted}>Choose a project and an agent to see the skills they can load.</Text> : null}
+      {error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 12 }}>{error}</Text> : null}
+      {ready && !error ? (
+        <>
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            autoCapitalize="none"
+            autoCorrect={false}
+            accessibilityLabel="Search skills"
+            placeholder={`Search ${skills.length} skills`}
+            placeholderTextColor={theme.colors.foregroundMuted}
+            style={{
+              color: theme.colors.foreground,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+              borderRadius: 8,
+              paddingHorizontal: 10,
+              paddingVertical: 8,
+              backgroundColor: theme.colors.surface1,
+            }}
+          />
+          {matches.length === 0 && !loading ? (
+            <Text style={muted}>
+              {skills.length
+                ? "No skill matches this search. Slash commands from Paseo plugins (such as /team) and skills built into the agent are not skills in a folder, so they are not listed."
+                : "This agent has no skills in this project or your home folder."}
+            </Text>
+          ) : null}
+          {scopes.map((scope) => (
+            <View key={scope} style={{ gap: 2 }}>
+              <Text style={{ ...muted, fontWeight: "600" }}>{SCOPE_TITLES[scope]}</Text>
+              {visible
+                .filter((skill) => skill.scope === scope)
+                .map((skill) => {
+                  const on = selected.includes(skill.name);
+                  return (
+                    <Pressable
+                      key={skill.name}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: on }}
+                      accessibilityLabel={`${skill.name}. ${skill.description}`}
+                      onPress={() => onToggle(skill.name)}
+                      style={({ pressed }) => ({
+                        flexDirection: "row",
+                        alignItems: "flex-start",
+                        gap: 10,
+                        paddingVertical: 8,
+                        paddingHorizontal: 8,
+                        borderRadius: 8,
+                        backgroundColor: pressed ? theme.colors.surface2 : on ? theme.colors.surface1 : "transparent",
+                      })}
+                    >
+                      <Icon name={on ? "SquareCheck" : "Square"} size={18} color={on ? theme.colors.accent : theme.colors.foregroundMuted} />
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>{skill.name}</Text>
+                        {skill.description ? (
+                          <Text numberOfLines={2} style={muted}>
+                            {skill.description}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </Pressable>
+                  );
+                })}
+            </View>
+          ))}
+          {!needle && !showAll && ordered.length > visible.length ? (
+            <Pressable accessibilityRole="button" hitSlop={6} onPress={() => setShowAll(true)}>
+              <Text style={{ ...muted, fontWeight: "600" }}>Show all {ordered.length} skills</Text>
+            </Pressable>
+          ) : null}
+          <Text style={muted}>
+            The list is read from the skill folders when you open this form. The agent is told to load the picked skills first.
+          </Text>
+        </>
+      ) : null}
+    </View>
+  );
 }

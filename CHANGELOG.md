@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0 - 2026-12-07
+
+- Delegate form: pick skills for the agent. The list is read from the skill folders each time the form opens (the project's own skills, your skills, and claude.ai skills that the chosen agent can load), with search and a Refresh button. The picked skills show in the summary, and the agent's prompt tells it to load each one first, with the path to its SKILL.md. Skills removed since the form opened are left out. Your last picks are remembered.
+
 ## 0.6.0 - 2026-11-18
 
 - Fix: tickets that were reassigned to someone else stayed in the list (and kept an old status). The sync now removes them. A ticket stays only if an agent you started works on it, in a collapsed "No longer assigned to you" section.

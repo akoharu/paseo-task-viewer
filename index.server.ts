@@ -5,6 +5,7 @@ import { testClickUp } from "./server/clickup";
 import { delegateTask } from "./server/delegate";
 import { testLinear } from "./server/linear";
 import { getProject, listProjects } from "./server/linear-projects";
+import { demoSkills, listSkills } from "./server/skills";
 import { createManualTask, deleteTask, updateManualTask } from "./server/manual";
 import { readTasks } from "./server/store";
 import { getSyncState, syncNow } from "./server/sync";
@@ -15,6 +16,7 @@ import {
   credentialStatusRpc,
   delegateTaskRpc,
   deleteTaskRpc,
+  listSkillsRpc,
   listTasksRpc,
   saveCredentialRpc,
   syncTasksRpc,
@@ -72,6 +74,10 @@ export default function contribute(server: PluginServerContext) {
   server.handle(updateTaskRpc, (input) => (notInDemo(), updateManualTask(input)));
   server.handle(deleteTaskRpc, (input) => (notInDemo(), deleteTask(input)));
   server.handle(delegateTaskRpc, (input, { paseo }) => (notInDemo(), delegateTask(input, paseo)));
+
+  server.handle(listSkillsRpc, ({ provider, projectPath }) => ({
+    skills: preferences.demoMode ? demoSkills() : listSkills(provider, projectPath),
+  }));
 
   server.handle(listProjectsRpc, ({ force }) => (preferences.demoMode ? demoProjectList() : listProjects(force)));
   server.handle(getProjectRpc, ({ projectId, force }) =>
