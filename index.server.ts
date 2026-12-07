@@ -2,6 +2,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { getToken, saveToken } from "./server/credentials";
 import { demoProject, demoProjectList, demoTasks } from "./server/demo";
 import { testClickUp } from "./server/clickup";
+import { agentTeamStatus, sendToAgentTeam } from "./server/agent-team";
 import { delegateTask } from "./server/delegate";
 import { testLinear } from "./server/linear";
 import { getProject, listProjects } from "./server/linear-projects";
@@ -11,6 +12,8 @@ import { getSyncState, syncNow } from "./server/sync";
 import { getProjectRpc, listProjectsRpc } from "./shared/projects";
 import { type Preferences, preferencesSchema, taskViewerSettings } from "./shared/settings";
 import {
+  agentTeamSendRpc,
+  agentTeamStatusRpc,
   createTaskRpc,
   credentialStatusRpc,
   delegateTaskRpc,
@@ -72,6 +75,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(updateTaskRpc, (input) => (notInDemo(), updateManualTask(input)));
   server.handle(deleteTaskRpc, (input) => (notInDemo(), deleteTask(input)));
   server.handle(delegateTaskRpc, (input, { paseo }) => (notInDemo(), delegateTask(input, paseo)));
+  server.handle(agentTeamSendRpc, (input) => (notInDemo(), sendToAgentTeam(input)));
+  server.handle(agentTeamStatusRpc, (input) => (preferences.demoMode ? { available: false, reason: "Demo mode.", items: [] } : agentTeamStatus(input)));
 
   server.handle(listProjectsRpc, ({ force }) => (preferences.demoMode ? demoProjectList() : listProjects(force)));
   server.handle(getProjectRpc, ({ projectId, force }) =>

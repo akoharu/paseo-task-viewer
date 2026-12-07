@@ -20,7 +20,7 @@ function pickStatus(task: Task, group: StatusGroup): string | null {
   return task.availableStatuses.find((status) => status.group === group)?.name ?? null;
 }
 
-function statusRules(task: Task): string {
+export function statusRules(task: Task): string {
   if (task.source === "manual") {
     return [
       "## Ticket status",

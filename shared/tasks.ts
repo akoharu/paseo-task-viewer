@@ -224,3 +224,37 @@ export function parseDueDate(value: string): Date {
   if (dateOnly) return new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]));
   return new Date(value);
 }
+
+// ---------- Agent team (the agent-team plugin, through its local bridge) ----------
+
+export const agentTeamKindSchema = z.enum(["auto", "code", "ops", "review"]);
+export type AgentTeamKind = z.infer<typeof agentTeamKindSchema>;
+
+export const agentTeamItemSchema = z.object({
+  ref: z.string(),
+  key: z.string(),
+  status: z.string(),
+  needKind: z.string().default(""),
+  question: z.string().default(""),
+  kind: z.string().default(""),
+  title: z.string().default(""),
+});
+export type AgentTeamItem = z.infer<typeof agentTeamItemSchema>;
+
+export const agentTeamSendRpc = defineRpc({
+  name: "agent-team.send",
+  input: z.object({ taskId: z.string(), kind: agentTeamKindSchema, projectName: z.string(), projectPath: z.string() }),
+  output: z.object({ item: agentTeamItemSchema, created: z.boolean(), skill: z.string(), note: z.string() }),
+});
+
+export const agentTeamStatusRpc = defineRpc({
+  name: "agent-team.status",
+  input: z.object({ refs: z.array(z.string()).max(200) }),
+  // available false: the Agent team plugin or its listener is off; reason says what to do.
+  output: z.object({ available: z.boolean(), reason: z.string(), items: z.array(agentTeamItemSchema) }),
+});
+
+/** The ticket id the Agent team uses as the item key. */
+export function agentTeamRef(task: Pick<Task, "identifier" | "id">): string {
+  return task.identifier || task.id;
+}

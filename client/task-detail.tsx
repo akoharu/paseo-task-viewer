@@ -5,6 +5,10 @@ import { useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { DEMO_REPOSITORIES, taskViewerSettings } from "../shared/settings";
 import {
+  type AgentTeamKind,
+  agentTeamRef,
+  agentTeamSendRpc,
+  agentTeamStatusRpc,
   type DelegationMode,
   delegateTaskRpc,
   deleteTaskRpc,
@@ -424,6 +428,14 @@ function DelegateForm({ theme, task, onStarted }: { theme: Theme; task: Task; on
         {blocker ? <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{blocker}</Text> : null}
       </View>
 
+      <AgentTeamSend
+        theme={theme}
+        task={task}
+        projectName={projectName ?? project?.projectDisplayName ?? ""}
+        projectPath={project?.projectRootPath ?? ""}
+        projectMissing={!project}
+      />
+
       {showForm ? (
         <View style={{ gap: 14, paddingTop: 4 }}>
           <View style={{ gap: 6 }}>
@@ -580,6 +592,72 @@ function DelegateForm({ theme, task, onStarted }: { theme: Theme; task: Task; on
           </View>
         </View>
       ) : null}
+    </View>
+  );
+}
+
+const KIND_LABELS: Record<AgentTeamKind, string> = { auto: "Auto", code: "Code", ops: "Ops", review: "Review" };
+
+const OPEN_ITEM = new Set(["inbox", "claimed", "working", "proving", "needs_me"]);
+
+function itemLabel(status: string, needKind: string): string {
+  if (status === "needs_me") return needKind === "approve" ? "needs your OK" : "needs you";
+  return status === "inbox" ? "waiting for a free slot" : status === "claimed" ? "starting" : status;
+}
+
+/**
+ * Send the ticket to the Agent team plugin, so a lead runs it with the project's playbook (skill and proof for
+ * the kind, needs_me rules, budget) instead of a plain agent. Shows the item's status once it is there.
+ */
+function AgentTeamSend({ theme, task, projectName, projectPath, projectMissing }: { theme: Theme; task: Task; projectName: string; projectPath: string; projectMissing: boolean }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const status = useRpc(agentTeamStatusRpc);
+  const send = useRpc(agentTeamSendRpc);
+  const [kind, setKind] = useState<AgentTeamKind>("auto");
+  const ref = agentTeamRef(task);
+  const query = useQuery({ queryKey: ["agent-team", ref], queryFn: () => status({ refs: [ref] }), refetchInterval: 30_000 });
+  const item = query.data?.items[0];
+  const open = !!item && OPEN_ITEM.has(item.status);
+  const mutation = useMutation({
+    mutationFn: () => send({ taskId: task.id, kind, projectName, projectPath }),
+    onSuccess: (r) => {
+      toast.show(r.created ? `Sent to the Agent team as ${r.item.kind || kind}. ${r.note}` : r.note, { variant: "success" });
+      void queryClient.invalidateQueries({ queryKey: ["agent-team", ref] });
+    },
+    onError: (error) => toast.error(errorMessage(error)),
+  });
+  const muted = { color: theme.colors.foregroundMuted, fontSize: 12 };
+
+  if (query.data && !query.data.available) return <Text style={muted}>Agent team: {query.data.reason}</Text>;
+  return (
+    <View style={{ gap: 8, paddingTop: 12, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+      <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>Or let the Agent team run it</Text>
+      {item ? (
+        <View style={{ gap: 2, padding: 10, borderRadius: 8, backgroundColor: theme.colors.surface1 }}>
+          <Text style={{ color: item.status === "needs_me" ? theme.colors.statusWarning : theme.colors.foreground, fontSize: 13 }}>
+            Agent team · {item.kind || "item"} · {itemLabel(item.status, item.needKind)}
+          </Text>
+          {item.status === "needs_me" && item.question ? <Text style={muted} numberOfLines={3}>{item.question}</Text> : null}
+          <Text style={muted}>Open the Agent team board to follow it ({item.key}).</Text>
+        </View>
+      ) : (
+        <Text style={muted}>A lead works on it with the project's playbook: the skill and proof for the kind, and it asks you before risky steps (prod, money, delete).</Text>
+      )}
+      {open ? null : (
+        <>
+          <ChipRow>
+            {(Object.keys(KIND_LABELS) as AgentTeamKind[]).map((k) => (
+              <Chip key={k} theme={theme} label={KIND_LABELS[k]} selected={kind === k} onPress={() => setKind(k)} />
+            ))}
+          </ChipRow>
+          <Text style={muted}>{kind === "auto" ? "Auto: the Agent team picks code, ops or review from the ticket." : kind === "ops" ? "Ops: runbook or prod steps; each prod step waits for your OK." : kind === "review" ? "Review: a proof-based PR review." : "Code: a fix or feature with proof before done."}</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <Button theme={theme} variant="secondary" icon="Send" label={item ? "Send again" : "Send to Agent team"} busy={mutation.isPending} disabled={projectMissing} onPress={() => mutation.mutate()} />
+            {projectMissing ? <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>Choose a project first.</Text> : null}
+          </View>
+        </>
+      )}
     </View>
   );
 }
